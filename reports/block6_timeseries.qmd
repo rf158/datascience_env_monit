@@ -178,90 +178,65 @@ We identified a change point in the year 1987, which is also the year when a mor
 # 5.  Determine the type of ARMA model suitable for modeling your time series.
 
 ```{r}
-### daily means from hourly data
-data_TH$TT_TU[data_TH$TT_TU == -999] <- NA
+### 2. aggregate hourly -> daily means
 data_TH$Day <- as.Date(data_TH$Date)
-data_D <- aggregate(TT_TU ~ Day, data = data_TH, FUN = mean)   # drops NA hours
+data_d <- aggregate(TT_TU ~ Day, data = data_TH, FUN = mean)
 
-### remove seasonal cycle:
-t   <- as.numeric(data_D$Day)
-doy <- as.numeric(format(data_D$Day, "%j"))
-w   <- 2 * pi * doy / 365.25
-fit <- lm(TT_TU ~ t + sin(w) + cos(w) + sin(2*w) + cos(2*w), data = data_D)
-data_D$anom <- residuals(fit)
+### 3. restore a complete daily sequence (missing days become NA)
+all_days <- data.frame(Day = seq(min(data_d$Day), max(data_d$Day), by = 'day'))
+data_d <- merge(all_days, data_d, by = 'Day', all.x = TRUE)
+nrow(data_d)
 
-plot(data_D$Day[1:1000], data_D$anom[1:1000], type = "l",
-     xlab = "Time", ylab = "T anomaly (°C)")
+### 4. remove the seasonal cycle (daily climatology, matched by date)
+doy <- format(data_d$Day, '%j')
+daily_mean <- aggregate(data_d$TT_TU, by = list(doy), FUN = mean, na.rm = TRUE)
+norm_T <- daily_mean$x[match(doy, daily_mean$Group.1)]
 
-### ACF and PACF
-par(mfrow = c(1, 2))
-pacf(data_D$anom, main = "Temperature", na.action = na.pass)
-acf(data_D$anom,  main = "Temperature", na.action = na.pass)
+### substract from original series
+data_norm <- data_d$TT_TU-norm_T
+length(data_norm)
+par(mfrow=c(1,1))
+plot(data_norm[1:1000],type='h',ylab='T norm')
+
+### 5. check for a long-term trend
+plot(data_d$Day, data_norm, type = 'l')
+abline(lm(data_norm ~ data_d$Day), col = 'red')
+# there is a clear warming trend! should be removed before ARMA analysis
+trend_fit <- lm(data_norm ~ as.numeric(data_d$Day), na.action = na.exclude)
+data_norm <- residuals(trend_fit)
+
+coef(trend_fit)[2] * 365.25 * 10   # warming in °C per decade
+
+# check again after de-trending
+plot(data_d$Day, data_norm, type = 'l')
+abline(h = 0, col = 'red')
+# now looks good!
+
+### look at PACF and ACF
+par(mfrow=c(1,2))
+pacf(na.omit(data_norm),main='Temperature')
+acf(na.omit(data_norm),main='Temperature')
+# kind of clear model family, no weird things, AR(3) upper trend, AR(1) dominant, low MA terms also make sense due to the flattening to not 0
+
+### estimate parameters
+m10 <- arima(data_norm, order = c(1, 0, 0))
+m20 <- arima(data_norm, order = c(2, 0, 0))
+m30 <- arima(data_norm, order = c(3, 0, 0))
+m11 <- arima(data_norm, order = c(1, 0, 1))
+m21 <- arima(data_norm, order = c(2, 0, 1))
+m31 <- arima(data_norm, order = c(3, 0, 1))
+m32 <- arima(data_norm, order = c(3, 0, 2))
+
+# compare the models
+AIC(m10, m20, m30, m11, m21, m31, m32)
+BIC(m10, m20, m30, m11, m21, m31, m32)
+# m32 has lowest AIC & lowest BIC
+
+best <- m32
+
+par(mfrow=c(1,1))
+acf(residuals(best), na.action = na.pass, lag.max = 45)
+
 ```
 
-```{r}
-par(mfrow = c(1, 1))
-fits <- list(
-  ar1    = arima(data_D$anom, order = c(1,0,0)),
-  ar2    = arima(data_D$anom, order = c(2,0,0)),
-  arma11 = arima(data_D$anom, order = c(1,0,1)),
-  arma21 = arima(data_D$anom, order = c(2,0,1))
-)
-sapply(fits, AIC)                       # lower is better
-acf(residuals(fits$arma21), na.action = na.pass)   # should look like white noise
-Box.test(residuals(fits$arma21), lag = 20, type = "Ljung-Box")
-```
-
-## many checks
-```{r}
-ac <- acf(residuals(fits$arma21), na.action = na.pass, lag.max = 40, plot = FALSE)$acf[-1]
-round(ac[1:10], 3)
-max(abs(ac))
-
-which.max(abs(ac))
-round(ac[11:40], 3)
-acf(residuals(fits$arma21), na.action = na.pass, lag.max = 400)
-
-r  <- residuals(fits$arma21)
-ac <- acf(r, na.action = na.pass, lag.max = 40, plot = FALSE)$acf[-1]
-round(ac[1:20], 3)
-which.max(abs(ac)); max(abs(ac))
-
-# check for NAs
-sum(diff(data_D$Day) != 1)
-```
-
-```{r}
-full   <- data.frame(Day = seq(min(data_D$Day), max(data_D$Day), by = "day"))
-data_D <- merge(full, data_D[, c("Day", "TT_TU")], by = "Day", all.x = TRUE)
-
-t   <- as.numeric(data_D$Day)
-doy <- as.numeric(format(data_D$Day, "%j"))
-w   <- 2 * pi * doy / 365.25
-fit <- lm(TT_TU ~ t + sin(w) + cos(w) + sin(2*w) + cos(2*w),
-          data = data_D, na.action = na.exclude)
-data_D$anom <- residuals(fit)   # NA in the right places
-```
-
-```{r}
-x   <- data_D$anom
-res <- data.frame()
-for (p in 0:3) for (q in 0:3) {
-  fit <- try(arima(x, order = c(p, 0, q)), silent = TRUE)
-  if (!inherits(fit, "try-error"))
-    res <- rbind(res, data.frame(p = p, q = q,
-                                 AIC = AIC(fit), BIC = BIC(fit)))
-}
-res[order(res$BIC), ]
-
-best <- arima(x, order = c(3, 0, 2), method = "CSS-ML",
-              optim.control = list(maxit = 500))
-best
-```
-
-```{r}
-r  <- residuals(best)
-ac <- acf(r, na.action = na.pass, lag.max = 40, plot = FALSE)$acf[-1]
-round(ac[1:10], 3); max(abs(ac))
-Box.test(r, lag = 20, type = "Ljung-Box", fitdf = 5)
-```
+After removing the seasonal cycle and the warming trend from the daily temperature series, an ARMA(3,2) model captured the remaining day-to-day persistence, leaving residuals that look like white noise.
