@@ -47,7 +47,7 @@ library(changepoint)
 ```{r,fig.height = 5, fig.width = 10}
 
 ## read DWD hourly temperature data
-fileVector <- "data/stundenwerte_TU_01443_19510101_20251231_hist/produkt_tu_stunde_19510101_20251231_01443.txt"
+fileVector <- "data/raw/unzipped/stundenwerte_TU_01443_19510101_20251231_hist/produkt_tu_stunde_19510101_20251231_01443.txt"
 data_T <-read.table(fileVector,sep=';', header=TRUE, row.names = NULL)
 
 ### look at data structure
@@ -66,7 +66,7 @@ plot(data_T$Date[1:365*24],data_T$TT_TU[1:365*24],type='l',xlab='Time (day)',
      ylab='Temperature (°C)',main='One year')
 ### zoom in and just look at one month
 plot(data_T$Date[(200*24):(230*24)],data_T$TT_TU[(200*24):(230*24)],type='l',
-     xlab='Time (day)', ylab='Temperature (°C)',main='One month')
+     xlab='Time (day) first', ylab='Temperature (°C)',main='One month')
 ```
 
 Which features do we notice?
@@ -75,7 +75,7 @@ Which features do we notice?
 
 ```{r,fig.height = 5, fig.width = 10}
 ### read in precipitation data
-data_P <- read.table('data/tageswerte_RR_01443_18740101_20251231_hist/produkt_nieder_tag_18740101_20251231_01443.txt',
+data_P <- read.table('data/raw/unzipped/tageswerte_RR_01443_18740101_20251231_hist/produkt_nieder_tag_18740101_20251231_01443.txt',
                      header=TRUE, sep=';')
 ### look at data structure
 head(data_P)
@@ -229,7 +229,7 @@ plot(time,ts,type='l',xlab='Time (day)', ylab='Max Daily Temperature (°C)')
 s0 <- smooth.spline(time, ts)
 lines(s0,col='red',lwd=3)
 ### legend
-legend('bottomleft',legend=c('Raw','Smoothing spline'),col=c('black','red'),lty=1)
+legend('bottomleft', legend=c('Raw','Smoothing spline'), col=c('black','red'), lty=1)
 ```
 
 ## Temporal dependence/autocorrelation

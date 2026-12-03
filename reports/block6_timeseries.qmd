@@ -1,0 +1,267 @@
+---
+title: "Block 6: Time series"
+author: "Rebecca Franke"
+date: today
+format:
+  html:
+    toc: true
+    code-fold: true
+    embed-resources: true
+execute:
+  warning: false
+---
+# Libraries
+
+```{r}
+getwd()
+# General stuff I need often
+library(readr)
+library(dplyr)
+library(readr)
+library(ggplot2)
+library(tidyr)
+library(stringr)
+library(knitr)
+library(lubridate)
+### time series analysis
+library(zoo)
+### trend tests
+library (trend)
+### change point tests
+library(changepoint)
+```
+
+# Additional Exercises
+
+# 1.  Download your time series either from the CDC. Visualize the series.
+
+I used the data from Helgoland.
+
+```{r}
+fileVector2 <- "data/raw/unzipped/stundenwerte_TU_02115_19520501_20251231_hist/produkt_tu_stunde_19520501_20251231_02115.txt"
+data_TH <-read.table(fileVector2,sep=';', header=TRUE, row.names = NULL)
+
+### look at data structure
+head(data_TH)
+### format date
+data_TH$Date <- as.POSIXct(as.character(data_TH$MESS_DATUM),format="%Y%m%d%H",tz = "CET")
+
+# NAs
+wo_na <- which(data_TH$TT_TU == -999)
+if (length(wo_na) > 1) {data_TH$TT_TU[wo_na] <- NA}
+#if (length(wo_na) > 1) {data$TT_TU[wo_na] <- 0}  # depending on the further analysis
+
+### Total time series of 2m temperature
+par(mfrow=c(1,1))
+plot(data_TH$Date,data_TH$TT_TU,type='l',xlab='Time (day)', 
+     ylab='Temperature (°C)',main='One year', col = "firebrick2")
+### zoom in and just look at one month
+plot(data_TH$Date[(200*24):(230*24)],data_TH$TT_TU[(200*24):(230*24)],type='l',
+     xlab='Time (day)', ylab='Temperature (°C)', main='One month in 1951', col = "firebrick3")
+
+```
+
+# 2.  Smooth your series using a suitable smoothing method.
+
+## Generate the averages
+
+```{r}
+max.na <- function(x,...){if (all(is.na(x))){NA} else {max(x, na.rm = TRUE)}}
+min.na <- function(x,...){if (all(is.na(x))){NA} else {min(x, na.rm = TRUE)}}
+mean.na <- function(x,...){if (all(is.na(x))){NA} else {mean(x, na.rm = TRUE)}}
+
+date <- strptime(as.character(data_TH$MESS_DATUM), format = "%Y%m%d%H")
+daydate <- format(date, "%Y-%m-%d")
+max_day <- aggregate(data_TH$TT_TU, list(date = daydate), max.na)
+min_day <- aggregate(data_TH$TT_TU, list(date = daydate), min.na)
+mean_day <- aggregate(data_TH$TT_TU, list(date = daydate), mean.na)
+
+day <- merge(max_day, min_day, by ="date")
+day <- merge(day, mean_day, by ="date")
+names(day) <- c("date", "max", "min", "avg")
+day$date <- as.Date(day$date)
+```
+
+## The smoos
+```{r}
+plot(day$date, day$avg, type="l", xlim=as.Date(c("2005-01-01", "2025-12-31")), ylab="Daily Average Temperature",  main = "Monthly smooth", col="grey", xlab="Days")
+
+# lines(day$date, filter(day$min, sides=2, rep(1,7)/7),col="red",lwd=1) # movinge Average (weekly)
+lines(day$date, filter(day$avg, sides=2, rep(1,31)/31),col="orchid2",lwd=2) # movinge Average (monthly)
+# lines(day$date, filter(day$min, sides=2, rep(1,365)/365),col="violet",lwd=2) # movinge Average (annual)
+grid()
+```
+
+Yearly is not an accurate enough smooth, and weekly is too much, so I used monthly average.
+
+# 3.  Describe the temporal dependence structure of your time series.
+
+## ACF 
+```{r}
+wo_na <- which(is.na(day$min))
+if (length(wo_na) > 0) {day$min[wo_na] <- 0}
+wo_na <- which(is.na(day$max))
+if (length(wo_na) > 0) {day$max[wo_na] <- 0}
+wo_na <- which(is.na(day$avg))
+if (length(wo_na) > 0) {day$avg[wo_na] <- 0}
+
+day$days <- seq(1,length(day$avg))
+
+acf(day$avg, 365, main="Daily Average Temperature")
+```
+
+We see a yearly trend, one half of the year has positive, the other negative autocorrelation.
+
+## Now PACF
+
+```{r}
+pacf_T <- pacf(day$avg,plot=FALSE, lag.max=365)
+### plot acf
+plot(pacf_T,main='Daily Average Temperature', ylim=c(-.1,.2))
+
+```
+
+We can see high autocorrelation in the first few lags, which then drops off, which is typical for a time series with a trend.
+
+# 4.  Perform a trend and change point test on your series. Is your series stationary?
+
+## Yearly averages
+
+```{r}
+anudate <- format(date, "%Y")
+max_year <- aggregate(data_TH$TT_TU, list(date = anudate), max.na)
+min_year <- aggregate(data_TH$TT_TU, list(date = anudate), min.na)
+avg_year <- aggregate(data_TH$TT_TU, list(date = anudate), mean.na)
+
+year <- merge(max_year, min_year, by ="date")
+year <- merge(year, avg_year, by ="date")
+names(year) <- c("date", "max", "min", "avg")
+year$date <- as.numeric(year$date)
+```
+
+## The trend
+
+```{r}
+summary(lm_avg <- lm(year$avg ~ year$date))
+
+year$avg_lm <- fitted(lm_avg)
+
+# Plot and prediction intervals for average
+
+new <- data.frame(x = seq(1950, 2030, length.out=length(year$date)))
+
+pred_avg_c <- predict(lm_avg, new, interval = "confidence")
+pred_avg_p <- predict(lm_avg, new, interval = "prediction")
+
+matplot(new$x, cbind(pred_avg_c, pred_avg_p[,-1]),
+        lty = c(1,2,2,3,3), col = "orchid3", type = "l", ylab="Temperature", xlab="Years", main="Annual Average Temperature")
+points(year$date, year$avg, type="o", col="turquoise3")
+mtext(paste(" Trend Slope = ",format(summary(lm_avg)$coefficients[2]*100, digits=3)," K/100years" ), side=3, adj=0, line=-1)
+mtext(paste(" p-Value = ",format(summary(lm_avg)$coefficients[8], digits=3) ), side=3, adj=0, line=-2)
+```
+
+Highly significant trend, the average temperature increased by almost 3°C in the time period of a century. The series is not stationary, as it has a trend.
+
+## The change point
+
+```{r}
+### AMOC
+plot(year$date,year$avg,type='l',xlab='Time (year)',
+     ylab='Mean Annual Temperature (°C)')
+cp_AMOC <- cpt.mean(year$avg)
+abline(v=year$date[cp_AMOC@cpts[1]],col='orange')
+mtext(paste("Change point (AMOC)= ",format(year$date[cp_AMOC@cpts[1]], digits=3) ), side=3, adj=0, line=-1)
+```
+
+We identified a change point in the year 1987, which is also the year when a more pronounced upward trend becomes apparent.
+
+# 5.  Determine the type of ARMA model suitable for modeling your time series.
+
+```{r}
+### daily means from hourly data
+data_TH$TT_TU[data_TH$TT_TU == -999] <- NA
+data_TH$Day <- as.Date(data_TH$Date)
+data_D <- aggregate(TT_TU ~ Day, data = data_TH, FUN = mean)   # drops NA hours
+
+### remove seasonal cycle:
+t   <- as.numeric(data_D$Day)
+doy <- as.numeric(format(data_D$Day, "%j"))
+w   <- 2 * pi * doy / 365.25
+fit <- lm(TT_TU ~ t + sin(w) + cos(w) + sin(2*w) + cos(2*w), data = data_D)
+data_D$anom <- residuals(fit)
+
+plot(data_D$Day[1:1000], data_D$anom[1:1000], type = "l",
+     xlab = "Time", ylab = "T anomaly (°C)")
+
+### ACF and PACF
+par(mfrow = c(1, 2))
+pacf(data_D$anom, main = "Temperature", na.action = na.pass)
+acf(data_D$anom,  main = "Temperature", na.action = na.pass)
+```
+
+```{r}
+par(mfrow = c(1, 1))
+fits <- list(
+  ar1    = arima(data_D$anom, order = c(1,0,0)),
+  ar2    = arima(data_D$anom, order = c(2,0,0)),
+  arma11 = arima(data_D$anom, order = c(1,0,1)),
+  arma21 = arima(data_D$anom, order = c(2,0,1))
+)
+sapply(fits, AIC)                       # lower is better
+acf(residuals(fits$arma21), na.action = na.pass)   # should look like white noise
+Box.test(residuals(fits$arma21), lag = 20, type = "Ljung-Box")
+```
+
+## many checks
+```{r}
+ac <- acf(residuals(fits$arma21), na.action = na.pass, lag.max = 40, plot = FALSE)$acf[-1]
+round(ac[1:10], 3)
+max(abs(ac))
+
+which.max(abs(ac))
+round(ac[11:40], 3)
+acf(residuals(fits$arma21), na.action = na.pass, lag.max = 400)
+
+r  <- residuals(fits$arma21)
+ac <- acf(r, na.action = na.pass, lag.max = 40, plot = FALSE)$acf[-1]
+round(ac[1:20], 3)
+which.max(abs(ac)); max(abs(ac))
+
+# check for NAs
+sum(diff(data_D$Day) != 1)
+```
+
+```{r}
+full   <- data.frame(Day = seq(min(data_D$Day), max(data_D$Day), by = "day"))
+data_D <- merge(full, data_D[, c("Day", "TT_TU")], by = "Day", all.x = TRUE)
+
+t   <- as.numeric(data_D$Day)
+doy <- as.numeric(format(data_D$Day, "%j"))
+w   <- 2 * pi * doy / 365.25
+fit <- lm(TT_TU ~ t + sin(w) + cos(w) + sin(2*w) + cos(2*w),
+          data = data_D, na.action = na.exclude)
+data_D$anom <- residuals(fit)   # NA in the right places
+```
+
+```{r}
+x   <- data_D$anom
+res <- data.frame()
+for (p in 0:3) for (q in 0:3) {
+  fit <- try(arima(x, order = c(p, 0, q)), silent = TRUE)
+  if (!inherits(fit, "try-error"))
+    res <- rbind(res, data.frame(p = p, q = q,
+                                 AIC = AIC(fit), BIC = BIC(fit)))
+}
+res[order(res$BIC), ]
+
+best <- arima(x, order = c(3, 0, 2), method = "CSS-ML",
+              optim.control = list(maxit = 500))
+best
+```
+
+```{r}
+r  <- residuals(best)
+ac <- acf(r, na.action = na.pass, lag.max = 40, plot = FALSE)$acf[-1]
+round(ac[1:10], 3); max(abs(ac))
+Box.test(r, lag = 20, type = "Ljung-Box", fitdf = 5)
+```
