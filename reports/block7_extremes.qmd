@@ -1,0 +1,216 @@
+---
+title: "Block 6: Extremes"
+author: "Rebecca Franke"
+date: today
+format:
+  html:
+    toc: true
+    code-fold: true
+    embed-resources: true
+execute:
+  warning: false
+---
+# Libraries
+
+```{r}
+getwd()
+# General stuff I need often
+library(readr)
+library(dplyr)
+library(readr)
+library(ggplot2)
+library(tidyr)
+library(stringr)
+library(knitr)
+library(lubridate)
+### time series analysis
+library(zoo)
+### trend tests
+library (trend)
+### change point tests
+library(changepoint)
+
+### Load some useful packages
+library(ismev)
+library(evd)
+library(goftest)
+library(ADGofTest)
+library(extRemes)
+require(moments)
+require(lmomco)
+require(MASS)
+require(fitdistrplus)
+library(POT)
+```
+
+# Additional Exercises
+
+# 1.  Download your time series either from the CDC.
+
+I used the data from Helgoland.
+
+```{r}
+## read DWD daily precip data
+
+# long term data Freiburg
+fileVector <- "data/raw/unzipped/tageswerte_RR_01443_18740101_20251231_hist/produkt_nieder_tag_18740101_20251231_01443.txt"
+
+data_P <-read.table(fileVector,sep=';', header=TRUE, row.names = NULL)
+
+# replace missing values
+wo_na <- which(data_P$RS == -999)
+if (length(wo_na) > 0) {data_P$RS[wo_na] <- NA}
+#if (length(wo_na) > 0) {data$RS[wo_na] <- 0}  # depending on the further analysis
+
+# date
+data_P$Date <- strptime(as.character(data_P$MESS_DATUM), format = "%Y%m%d")
+par(mfrow =c(1,1))
+plot(data_P$Date,data_P$RS,type='l',
+     xlab='Time (day)', ylab='Precipitation (mm)',main='Precipitation')
+
+```
+
+# 2. Extract extremes of your phenomena using either the AM or POT approach.
+
+```{r}
+### create a year column
+data_P$YYYY <- format(data_P$Date,'%Y')
+### extract extremes, e.g. AM
+ams <- data.frame()
+ams <- do.call("rbind", by(data_P, data_P$YYYY,
+                                   function(x) x[which.max(x$RS), ]))
+### visualize extracted events
+par(mfrow=c(1,1))
+plot(data_P$Date,data_P$RS,type='l',ylab='Precipitation (mm/day)',xlab=c('Time (day)'))
+### add AM events
+points(ams$Date,ams$RS,col='green')
+### define first days of year
+first_date <- paste(unique(format(data_P$Date, "%Y")),"-01-01",sep="")
+first_date <- paste(first_date,  "01:00:00",sep=" ")
+first_date <- strptime(first_date,format="%Y-%m-%d %H:%M:%S",tz="GMT")
+
+### divide time series into years
+abline(v=as.numeric(first_date),col="grey",lty=2)
+```
+
+
+# 3. Identify and fit a suitable extreme value distribution to your data and evaluate its fit.
+
+```{r}
+extrem <- ams$RS[which(ams$YYYY > 1900)]
+
+extrem <- sort(extrem)
+n <- length(extrem)
+Femp <- 1:n/(n+1)   # probability
+
+par( mfrow = c(1, 2), cex=1.2)
+plot(Femp,sort(extrem), xlab="Non-Exceedance Probability (1-p)", ylab="Daily Rainfall (mm)")
+
+Temp <- sort(1/Femp)    #return period
+plot(Temp, extrem, xlim=c(1,200), ylim=c(min(extrem)*.9,max(extrem)*1.1), log="x", xlab="Return Period", ylab="Daily Rainfall (mm)")
+```
+
+Later overlay a fitted GEV curve to see whether the model follows the points.
+
+```{r}
+### look at exmpirical density of AM sample.
+par(mfrow=c(1,2))
+hist(ams$RS,breaks=10,xlab='Discharge (m3/s)',main='AM')
+
+### and as a comparison a typical normal distribution
+hist(rnorm(0,1,n=100),breaks=10,xlab='Value',main='Normal distribution')
+```
+
+## Exploration
+
+```{r}
+# skewness -kurtosis plot
+par(mfrow=c(1,1))
+
+descdist(extrem, discrete=FALSE, boot=500)
+```
+
+data are right-skewed with moderately heavy tails, consistent with gamma, lognormal, or an extreme value distribution (Gumbel/GEV), and not with normal, uniform, or exponential. 
+
+## Trying distributions and their fit
+
+Methods of moments
+```{r}
+# Method of Moments 
+
+mean_ex <- mean(extrem)
+sd_ex <- sd(extrem)
+sk_e <- skewness(extrem)
+print(c(mean_ex, sd_ex, sk_e))
+
+F <- 1:1000/(1000+1)    #vector with probabilites to estimate
+T <- sort(1/F)          #vector with corresponding return periods (x-axis for typical plot)
+
+plot(Temp, extrem, xlim=c(1,200), ylim=c(min(extrem)*.9,max(extrem)*1.1), log="x", xlab="Return Period", ylab="Daily Rainfall (mm)")
+lines(T,qlnorm(F,meanlog=mean(log(extrem)), sdlog=sd(log(extrem)),log=FALSE),col="blue", lwd=2)  # lognormal Verteilung
+lines(T,qgumbel(F,mean_ex-0.45*sd_ex, 0.78*sd_ex),col="red", lwd=2)# Gumbel
+
+legend('topleft',legend=c('Log-Normal', 'Gumbel'),
+       col=c('blue','red'),lty=1)
+```
+
+Tail heavier than gumble because of curve going away, but Gumbel better fit than log.
+
+L-Moments
+
+```{r}
+lmom.ub(extrem)
+
+plot(Temp, extrem, xlim=c(1,1000), ylim=c(min(extrem)*.9,max(extrem)*1.5), log="x", xlab="Return Period", ylab="Daily Rainfall (mm)")
+
+PE3 <- parpe3(lmom.ub(extrem))            # L-Moments fpr Pearson 3
+lines(T,quape3(F,PE3),col="green", lwd=2)   # Pearson III using L-Moments
+
+WEI <- parwei(lmom.ub(extrem))
+lines(T,quawei(F,WEI),col="cyan", lwd=2)   # Weibul using L-Moments
+
+GUMB <- pargum(lmom.ub(extrem))
+lines(T,quagum(F,GUMB),col="darkred", lwd=2)   # Gumbel using L-Moments
+
+GEV <- pargev(lmom.ub(extrem))
+lines(T,quagev(F,GEV),col="blue", lwd=2)   # GEV using L-Moments
+
+legend('topleft',legend=c('Pearson II','Weibul', 'Gumbel', 'GEV'),
+       col=c('green','cyan',"darkred","blue"),lty=1)
+```
+
+Curve away stays, GEV looks best.
+
+Bootstrap GEV
+
+```{r}
+##Bootstrap for GEV as an example
+N <- 5000
+preds.pear.boot  <- matrix(0, nrow=N, ncol=length(F))
+b <- 1:length(extrem)
+
+for (i in 1:N){
+  random.set <- sample(b, replace=TRUE)
+  GEV <- pargev(lmom.ub(extrem[random.set]))
+  preds.pear.boot[i,] <- quagev(F,GEV)
+}
+# the fit with all observations
+GEV <- pargev(lmom.ub(extrem))
+
+quantile.mat <- matrix(NA, nrow=2, ncol=length(F))
+quantile.mat[1,] <- apply(preds.pear.boot, 2, quantile, probs=c(.025, .975))[1,]
+quantile.mat[2,] <- apply(preds.pear.boot, 2, quantile, probs=c(.025, .975))[2,]
+
+plot(Temp, extrem, xlim=c(1,1000), ylim=c(min(extrem)*.9,max(extrem)*1.8), log="x", xlab="Return Period", ylab="Daily Rainfall (mm)")
+lines(T,quagev(F,GEV),col="blue", lwd=2)
+lines(T,quantile.mat[1,],col="blue", lty=2, lwd=2) 
+lines(T,quantile.mat[2,],col="blue", lty=2, lwd=2) 
+
+quagev(1-0.01,GEV)
+quagev(1-0.001,GEV)
+```
+
+
+the data don't pin the value down well..
+
+# 4. Use the distribution to (a) determine the return period of the most extreme event in your sample and (b) to estimate the value of an extreme with a return period of 50 years.
